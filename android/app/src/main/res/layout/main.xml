@@ -4,10 +4,8 @@
     android:orientation="vertical" android:padding="16dp">
     <EditText android:id="@+id/urls" android:layout_width="match_parent" android:layout_height="wrap_content"
         android:hint="貼上影片連結，每行一條" android:inputType="textMultiLine|textUri" android:minLines="2" android:maxLines="4" />
-    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical">
-        <Spinner android:id="@+id/quality" android:layout_width="0dp" android:layout_height="48dp" android:layout_weight="1" />
-        <CheckBox android:id="@+id/playlist" android:layout_width="wrap_content" android:layout_height="48dp" android:text="整個播放清單" />
-    </LinearLayout>
+    <Spinner android:id="@+id/quality" android:layout_width="match_parent" android:layout_height="48dp" />
+    <CheckBox android:id="@+id/playlist" android:layout_width="match_parent" android:layout_height="48dp" android:text="下載整個播放清單" />
     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content">
         <Button android:id="@+id/paste" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="貼上" />
         <Button android:id="@+id/start" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="2" android:text="開始下載" />
