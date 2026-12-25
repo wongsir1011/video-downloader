@@ -26,6 +26,8 @@ for name in ("測試影片.mp4", "slow.mp4"):
 assert d.detect_site("https://m.youtube.com/watch?v=a") == "YouTube"
 assert d.detect_site("https://notyoutube.com/x") == "其他"
 assert d.detect_site("ftp://a") is None
+assert d.parse_version("2026.12.12") > d.parse_version("2026.2.4") > d.parse_version("")
+assert d.firefox_state() in ("ready", "unused", "missing")
 assert d.extract_urls("看 https://youtu.be/a。 https://youtu.be/a") == ["https://youtu.be/a"]
 
 
@@ -47,6 +49,7 @@ server = http.server.ThreadingHTTPServer(
     ("127.0.0.1", 0), functools.partial(Handler, directory=str(tmp / "srv")))
 threading.Thread(target=server.serve_forever, daemon=True).start()
 base = f"http://127.0.0.1:{server.server_port}/"
+real_version, d.installed_version = d.installed_version, lambda: "2020.01.01"
 app = d.App()
 app.folder.set(str(tmp / "out"))
 qualities = list(d.QUALITIES)
@@ -59,6 +62,26 @@ def wait(condition, seconds=60):
         time.sleep(0.02)
     assert condition(), [(j.state, j.log) for j in app.jobs.values()]
 
+
+wait(lambda: "有新版本" in str(app.notice["text"]))  # 舊版會有提示
+latest = app.update_info["latest"]
+d.installed_version = lambda: latest
+app.check_update()
+wait(lambda: not str(app.notice["text"]))  # 更新後提示消失
+d.installed_version = real_version
+assert d.parse_version(d.installed_version())
+
+# 選 Firefox 時，按安裝情況提供下載頁或提示
+opened, told = [], []
+d.webbrowser.open = opened.append
+d.messagebox.askyesno = lambda *a, **k: True
+d.messagebox.showinfo = lambda *a, **k: told.append(a)
+for state in ("ready", "unused", "missing"):
+    d.firefox_state = lambda: state
+    app.login.set(d.LOGIN_FIREFOX)
+    app.pick_login()
+assert opened == ["https://www.firefox.com/"] and len(told) == 1
+app.login.set(d.LOGIN_NONE)
 
 for path, quality in ((quote("測試影片.mp4"), 0), (quote("測試影片.mp4"), 4), ("none.mp4", 1), ("slow.mp4", 2)):
     app.quality.set(qualities[quality])

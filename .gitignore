@@ -9,3 +9,5 @@ android/local.properties
 *.jks
 *.p12
 *.keystore
+dist/
+exe/build/

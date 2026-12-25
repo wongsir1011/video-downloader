@@ -1,0 +1,17 @@
+VideoDownloader.exe 內置以下獨立程式，它們各自按原有授權發佈：
+
+yt-dlp    The Unlicense（官方 EXE 內含其他元件，見專案的 THIRD_PARTY_LICENSES.txt）
+          https://github.com/yt-dlp/yt-dlp
+FFmpeg    LGPL 2.1 或以上／LGPL 3（共享程式庫版本，可自行替換 bin 資料夾內的 DLL）
+          原始碼 https://git.ffmpeg.org/ffmpeg.git ，建置程式 https://github.com/BtbN/FFmpeg-Builds
+          授權全文見同一資料夾的 FFMPEG_LICENSE.txt
+Deno      MIT License
+          https://github.com/denoland/deno
+Python    PSF License
+          https://www.python.org
+Tcl/Tk    Tcl/Tk License
+          https://www.tcl-lang.org
+PyInstaller 啟動程式  GPL 2.0，附帶容許發佈任何程式的例外條款
+          https://pyinstaller.org
+
+確實版本和下載來源見同一資料夾的 bundle-sources.json。

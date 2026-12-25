@@ -27,6 +27,7 @@ class MainActivity : Activity() {
     private lateinit var quality: Spinner
     private lateinit var playlist: CheckBox
     private lateinit var cookies: Button
+    private lateinit var update: Button
     private val prefs by lazy { getSharedPreferences("settings", MODE_PRIVATE) }
 
     private val adapter = object : BaseAdapter() {
@@ -65,16 +66,21 @@ class MainActivity : Activity() {
             val clip = getSystemService(ClipboardManager::class.java).primaryClip
             clip?.getItemAt(0)?.coerceToText(this)?.let { urls.append("$it\n") }
         }
-        findViewById<Button>(R.id.update).setOnClickListener { button ->
+        update = findViewById(R.id.update)
+        update.setOnClickListener { button ->
             button.isEnabled = false
             Toast.makeText(this, "正在更新，如有下載會先等它完成…", Toast.LENGTH_LONG).show()
             Downloads.update(this) {
                 button.isEnabled = true
+                update.text = UPDATE
+                checkUpdate()
                 Toast.makeText(applicationContext, it, Toast.LENGTH_LONG).show()
             }
         }
         cookies.setOnClickListener { onCookies() }
         showCookies()
+        update.text = UPDATE
+        checkUpdate()
         if (state == null) receive(intent)
     }
 
@@ -93,6 +99,8 @@ class MainActivity : Activity() {
         Downloads.listener = null
         super.onStop()
     }
+
+    private fun checkUpdate() = Downloads.checkUpdate(this) { latest -> update.text = "有新版 $latest，按此更新" }
 
     /** 由 YouTube 等 APP 按「分享」傳來的連結，只填入，不會自動下載。 */
     private fun receive(intent: Intent) {
@@ -192,6 +200,7 @@ class MainActivity : Activity() {
     }
 
     private companion object {
+        const val UPDATE = "更新 yt-dlp"
         const val STORAGE = 1
         const val NOTIFY = 2
         const val COOKIES = 3

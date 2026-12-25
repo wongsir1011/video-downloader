@@ -10,17 +10,30 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import tkinter as tk
+import urllib.request
+import webbrowser
 from collections import deque
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 from urllib.parse import urlparse
 
 MAX_PARALLEL = 2
-SETTINGS_FILE = Path(__file__).with_name("settings.json")
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 IS_WINDOWS, IS_MAC = os.name == "nt", sys.platform == "darwin"
 FONT = ("PingFang TC", 13) if IS_MAC else ("Microsoft JhengHei UI", 10)
+FROZEN = getattr(sys, "frozen", False)  # 單一 EXE 版
+if FROZEN:
+    DATA_DIR = Path(os.environ.get("VIDEO_DOWNLOADER_HOME")
+                    or Path(os.environ["LOCALAPPDATA"]) / "VideoDownloader")
+    TOOLS_DIR = DATA_DIR / "bin"
+    os.environ["PATH"] = f"{TOOLS_DIR}{os.pathsep}{os.environ.get('PATH', '')}"
+else:
+    DATA_DIR = Path(__file__).parent
+SETTINGS_FILE = DATA_DIR / "settings.json"
+FIREFOX_URL = "https://www.firefox.com/"
+CHECK_INTERVAL = 24 * 60 * 60
 INSTALLER = "install.command" if IS_MAC else "install.bat"
 if IS_MAC:  # 由 Finder 開啟時，PATH 未必包括 Homebrew
     os.environ["PATH"] = os.pathsep.join(
@@ -48,7 +61,7 @@ LOGIN_NONE, LOGIN_FIREFOX, LOGIN_FILE = "不使用", "Firefox 的登入狀態", 
 
 ERROR_HINTS = [
     (r"CERTIFICATE_VERIFY|SSL certificate", "SSL 憑證驗證失敗，請檢查防毒軟件或網絡設定"),
-    (r"cookies database|decrypt", "讀不到瀏覽器 cookies，請改用 cookies.txt"),
+    (r"cookies database|decrypt", "讀不到 Firefox 登入狀態，請先用 Firefox 登入該網站"),
     (r"private|friends", "私人影片，需要有權限的帳戶登入"),
     (r"log ?in|login|cookies|not a bot|empty media response|rate.?limit",
      "網站要求登入，請設定「登入資料」後重試"),
@@ -57,6 +70,72 @@ ERROR_HINTS = [
     (r"timed out|getaddrinfo|connection", "網絡連線失敗，請重試"),
     (r"403", "網站拒絕下載，請按「更新 yt-dlp」後重試"),
 ]
+
+
+def parse_version(text):
+    return tuple(int(n) for n in re.findall(r"\d+", text or "")[:4])
+
+
+def installed_version():
+    result = subprocess.run(["yt-dlp", "--ignore-config", "--version"], capture_output=True,
+                            text=True, timeout=60, creationflags=NO_WINDOW)
+    return result.stdout.strip()
+
+
+def latest_version():
+    """查詢最新版本；Mac 版由 Homebrew 更新，所以查 Homebrew 的版本。"""
+    url = ("https://formulae.brew.sh/api/formula/yt-dlp.json" if IS_MAC else
+           "https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest")
+    request = urllib.request.Request(url, headers={"User-Agent": "video-downloader"})
+    with urllib.request.urlopen(request, timeout=15) as response:
+        data = json.load(response)
+    return data["versions"]["stable"] if IS_MAC else data["tag_name"]
+
+
+def firefox_state():
+    """傳回 "ready"（有設定檔）、"unused"（已安裝但未開啟過）或 "missing"。"""
+    home = Path.home()
+    if IS_WINDOWS:
+        roaming, local = Path(os.environ["APPDATA"]), Path(os.environ["LOCALAPPDATA"])
+        profiles = [roaming / "Mozilla/Firefox/Profiles", *local.glob(
+            "Packages/Mozilla.Firefox_*/LocalCache/Roaming/Mozilla/Firefox/Profiles")]
+        programs = [Path(os.environ[v]) / "Mozilla Firefox/firefox.exe"
+                    for v in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA") if v in os.environ]
+        programs += local.glob("Packages/Mozilla.Firefox_*")
+    elif IS_MAC:
+        profiles = [home / "Library/Application Support/Firefox/Profiles"]
+        programs = [Path("/Applications/Firefox.app"), home / "Applications/Firefox.app"]
+    else:
+        profiles = [home / ".mozilla/firefox"]
+        programs = [Path(p) for p in [shutil.which("firefox")] if p]
+    if any(True for folder in profiles for _ in folder.glob("*/cookies.sqlite")):
+        return "ready"
+    return "unused" if any(p.exists() for p in programs) else "missing"
+
+
+def prepare_tools():
+    """EXE 版：把內置元件放到可寫入的資料夾，令 yt-dlp 可以自行更新。"""
+    if not FROZEN:
+        return
+    source = Path(sys._MEIPASS) / "tools"
+    bundle = (source / "bundle.json").read_text("utf-8")
+    marker = TOOLS_DIR / "bundle.json"
+    if marker.exists() and marker.read_text("utf-8") == bundle and all(
+            (TOOLS_DIR / f.name).exists() for f in source.iterdir()):
+        return
+    TOOLS_DIR.mkdir(parents=True, exist_ok=True)
+    keep = False  # 用戶已更新到較新的 yt-dlp 時，不要換回舊版
+    if (TOOLS_DIR / "yt-dlp.exe").exists():
+        try:
+            keep = parse_version(installed_version()) > parse_version(json.loads(bundle)["yt-dlp"])
+        except (OSError, subprocess.SubprocessError):
+            pass
+    for file in source.iterdir():
+        if file.name != "bundle.json" and not (keep and file.name == "yt-dlp.exe"):
+            temporary = TOOLS_DIR / (file.name + ".new")
+            shutil.copyfile(file, temporary)
+            os.replace(temporary, TOOLS_DIR / file.name)
+    marker.write_text(bundle, "utf-8")  # 最後才寫，中途中斷時下次會重做
 
 
 def child_env():
@@ -236,6 +315,9 @@ class App(tk.Tk):
         self.events = queue.Queue()
         self.jobs = {}
         saved = self.load_settings()
+        self.update_info = saved.get("update") if isinstance(saved.get("update"), dict) else {}
+        self.last_check = 0
+        self.ready = False
         self.folder = tk.StringVar(value=saved.get("folder") or str(Path.home() / "Downloads"))
         quality = saved.get("quality")
         self.quality = tk.StringVar(value=quality if quality in QUALITIES else next(iter(QUALITIES)))
@@ -245,7 +327,8 @@ class App(tk.Tk):
         self.build_ui()
         self.protocol("WM_DELETE_WINDOW", self.on_close)
         self.after(100, self.pump)
-        self.after(300, self.check_tools)
+        self.notice.config(text="正在準備內置元件，首次開啟需時較長…" if FROZEN else "")
+        threading.Thread(target=self.prepare, daemon=True).start()
 
     # ---------- 介面 ----------
     def build_ui(self):
@@ -285,6 +368,8 @@ class App(tk.Tk):
         ttk.Button(actions, text="貼上", command=self.paste).pack(side="left", padx=6)
         self.update_button = ttk.Button(actions, text="更新 yt-dlp", command=self.update_ytdlp)
         self.update_button.pack(side="right")
+        self.notice = ttk.Label(actions, foreground="#b45309")
+        self.notice.pack(side="right", padx=10)
 
         table = ttk.Frame(root)
         table.grid(row=4, sticky="nsew")
@@ -325,11 +410,41 @@ class App(tk.Tk):
 
     def save_settings(self):
         try:
+            SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
             SETTINGS_FILE.write_text(json.dumps(
-                {"folder": self.folder.get(), "quality": self.quality.get()},
+                {"folder": self.folder.get(), "quality": self.quality.get(),
+                 "update": self.update_info},
                 ensure_ascii=False, indent=2), "utf-8")
         except OSError:
             pass
+
+    def prepare(self):
+        """背景執行：準備元件，然後檢查更新。"""
+        error = ""
+        try:
+            prepare_tools()
+        except (OSError, ValueError) as exc:
+            error = str(exc)
+        self.emit("ready", None, error)
+        if not error:
+            self.check_update()
+
+    def check_update(self, force=False):
+        """背景執行：每日最多上網檢查一次；下載失敗時可提早再查。"""
+        try:
+            now = time.time()
+            latest = self.update_info.get("latest")
+            stale = not 0 <= now - self.update_info.get("time", 0) < CHECK_INTERVAL
+            if stale or not latest or (force and now - self.last_check > 600):
+                self.last_check = now
+                latest = latest_version()
+                self.update_info = {"time": now, "latest": latest}
+            if parse_version(latest) > parse_version(installed_version()):
+                self.emit("outdated", None, latest)
+            else:
+                self.emit("current", None, latest)
+        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+            pass  # 沒有網絡時不打擾用戶
 
     def check_tools(self):
         missing = [t for t in ("yt-dlp", "ffmpeg") if not shutil.which(t)]
@@ -348,6 +463,14 @@ class App(tk.Tk):
                 title="選擇 cookies.txt", filetypes=[("cookies.txt", "*.txt"), ("所有檔案", "*.*")])
             if not self.cookie_file:
                 self.login.set(LOGIN_NONE)
+        elif self.login.get() == LOGIN_FIREFOX:
+            state = firefox_state()
+            if state == "missing" and messagebox.askyesno(
+                    "找不到 Firefox", "這個選項要先安裝 Firefox，並用它登入影片網站。\n\n"
+                    "開啟 Firefox 官方下載頁？"):
+                webbrowser.open(FIREFOX_URL)
+            elif state == "unused":
+                messagebox.showinfo("Firefox 未有登入資料", "請先開啟 Firefox，在普通視窗登入影片網站，再回來下載。")
 
     def paste(self):
         try:
@@ -379,6 +502,8 @@ class App(tk.Tk):
         self.start_waiting()
 
     def start_waiting(self):
+        if not self.ready:
+            return
         running = sum(j.state == "running" for j in self.jobs.values())
         # 同一連結不同時下載，避免兩個程序寫入同一個暫存檔
         busy = {j.url for j in self.jobs.values() if j.state == "running"}
@@ -403,8 +528,20 @@ class App(tk.Tk):
                 kind, job, value = self.events.get_nowait()
             except queue.Empty:
                 break
-            if kind == "updated":
+            if kind == "ready":
+                self.ready = True
+                self.notice.config(text="")
+                if value:
+                    messagebox.showerror("無法準備內置元件", value)
+                self.check_tools()
+                self.start_waiting()
+            elif kind == "outdated":
+                self.notice.config(text=f"yt-dlp 有新版本 {value}，請按 →")
+            elif kind == "current":
+                self.notice.config(text="")
+            elif kind == "updated":
                 self.update_button.config(state="normal")
+                threading.Thread(target=self.check_update, daemon=True).start()
                 messagebox.showinfo("更新 yt-dlp", value)
             elif kind == "title":
                 self.tree.set(job.row, "title", value)
@@ -420,6 +557,8 @@ class App(tk.Tk):
                     "✘ " + explain_error(job.log)
                 self.tree.set(job.row, "status", text)
                 self.tree.item(job.row, tags=(value,))
+                if value == "failed":  # 網站改版是常見原因，看看有沒有新版 yt-dlp
+                    threading.Thread(target=self.check_update, args=(True,), daemon=True).start()
                 self.start_waiting()
             self.show_progress()
         self.after(100, self.pump)

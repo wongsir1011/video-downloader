@@ -42,6 +42,14 @@ class DownloadTest {
     }
 
     @Test
+    fun versions() {
+        assertTrue(Rules.isNewer("2026.12.12", "2025.11.12"))
+        assertTrue(Rules.isNewer("2026.12.12.1", "2026.12.12"))
+        assertTrue(!Rules.isNewer("2026.02.04", "2026.02.04"))
+        assertTrue(!Rules.isNewer("2026.02.04", "2026.12.12"))
+    }
+
+    @Test
     fun downloads() {
         val context = test.targetContext
         test.startActivitySync(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -68,11 +76,18 @@ class DownloadTest {
     @Test
     fun updateThenDownload() {
         val context = test.targetContext
+        // 內置版本較舊，應該提示有新版；更新後便不再提示
+        var found = ""
+        Downloads.checkUpdate(context, true) { found = it }
+        waitFor("new version found", 40) { found.isNotEmpty() }
         var message = ""
         Downloads.update(context) { message = it }
         waitFor("update", 90) { message.isNotEmpty() }
         assertTrue(message, message.startsWith("yt-dlp 已是最新版本"))
-        println(message)
+        found = ""
+        Downloads.checkUpdate(context) { found = it }
+        Thread.sleep(3000)
+        assertEquals("", found)
         lateinit var job: Job
         test.runOnMainSync { job = Downloads.add(context, base + "clip.mp4", names[3], false) }
         waitFor("download after update", 60) { job.state == State.DONE }

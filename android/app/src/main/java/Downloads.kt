@@ -10,9 +10,13 @@ import android.os.Looper
 import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
+import org.json.JSONObject
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.UUID
 import java.util.concurrent.Executors
+import kotlin.concurrent.thread
 
 enum class State { QUEUED, RUNNING, DONE, FAILED, CANCELLED }
 
@@ -87,6 +91,33 @@ object Downloads {
             main.post { done(text) }
         }
     }
+
+    /** 背景檢查有沒有新版 yt-dlp，每日最多一次；有新版才呼叫 found。 */
+    fun checkUpdate(context: Context, force: Boolean = false, found: (String) -> Unit) {
+        val app = context.applicationContext
+        val prefs = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
+        thread {
+            try {
+                val now = System.currentTimeMillis()
+                var latest = prefs.getString("latest", null)
+                if (force || latest == null || now - prefs.getLong("checked", 0) !in 0 until DAY) {
+                    val connection = URL("https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest")
+                        .openConnection() as HttpURLConnection
+                    connection.connectTimeout = 15000
+                    connection.readTimeout = 15000
+                    latest = connection.inputStream.use { JSONObject(it.reader().readText()).getString("tag_name") }
+                    prefs.edit().putString("latest", latest).putLong("checked", now).apply()
+                }
+                val installed = YoutubeDL.getInstance().version(app) ?: BUNDLED
+                if (latest != null && Rules.isNewer(latest, installed)) main.post { found(latest) }
+            } catch (_: Exception) {
+                // 沒有網絡時不打擾用戶
+            }
+        }
+    }
+
+    private const val DAY = 24 * 60 * 60 * 1000L
+    private const val BUNDLED = "2025.11.12" // youtubedl-android 0.18.1 內置的 yt-dlp
 
     private fun prepare(app: Context) {
         YoutubeDL.getInstance().init(app)

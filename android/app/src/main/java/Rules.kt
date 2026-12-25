@@ -29,6 +29,15 @@ object Rules {
         hints.firstOrNull { Regex(it.first, RegexOption.IGNORE_CASE).containsMatchIn(error) }?.second
             ?: "下載失敗（點選查看詳情）"
 
+    fun isNewer(latest: String, installed: String): Boolean {
+        val (a, b) = listOf(latest, installed).map { v -> Regex("\\d+").findAll(v).map { it.value.toInt() }.toList() }
+        for (i in 0 until maxOf(a.size, b.size)) {
+            val difference = a.getOrElse(i) { 0 } - b.getOrElse(i) { 0 }
+            if (difference != 0) return difference > 0
+        }
+        return false
+    }
+
     private fun host(url: String) = runCatching { URI(url).host?.lowercase() }.getOrNull()
 
     fun isYouTube(url: String) = host(url).orEmpty().let { h ->
