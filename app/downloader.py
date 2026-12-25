@@ -1,0 +1,486 @@
+"""影片下載器：YouTube / Facebook / Instagram（介面用 tkinter，下載由 yt-dlp 負責）。"""
+import json
+import os
+import queue
+import re
+import shutil
+import ssl
+import subprocess
+import tempfile
+import threading
+import tkinter as tk
+from collections import deque
+from pathlib import Path
+from tkinter import filedialog, messagebox, ttk
+from urllib.parse import urlparse
+
+MAX_PARALLEL = 2
+SETTINGS_FILE = Path(__file__).with_name("settings.json")
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+SITES = {
+    "YouTube": ("youtube.com", "youtu.be", "youtube-nocookie.com"),
+    "Facebook": ("facebook.com", "fb.watch", "fb.com"),
+    "Instagram": ("instagram.com",),
+}
+
+# 先按解像度挑選，同解像度優先 H.264 + AAC，方便在各種播放器播放
+QUALITIES = {
+    "最佳畫質 (MP4)": ["-S", "res,fps,vcodec:h264,acodec:m4a", "--merge-output-format", "mp4"],
+    "最高 1080p (MP4)": ["-S", "res:1080,vcodec:h264,acodec:m4a", "--merge-output-format", "mp4"],
+    "最高 720p (MP4)": ["-S", "res:720,vcodec:h264,acodec:m4a", "--merge-output-format", "mp4"],
+    "最高 480p (MP4)": ["-S", "res:480,vcodec:h264,acodec:m4a", "--merge-output-format", "mp4"],
+    "只要聲音 (MP3)": ["-f", "ba/b", "-x", "--audio-format", "mp3", "--audio-quality", "0"],
+}
+
+# 使用 Windows 憑證庫：Norton 等防毒軟件會重新簽發 HTTPS 憑證，yt-dlp 自帶的清單不認得
+BASE_COMMAND = ["yt-dlp", "--ignore-config", "--compat-options", "no-certifi"]
+
+LOGIN_NONE, LOGIN_FIREFOX, LOGIN_FILE = "不使用", "Firefox 的登入狀態", "cookies.txt 檔案"
+
+ERROR_HINTS = [
+    (r"CERTIFICATE_VERIFY|SSL certificate", "SSL 憑證驗證失敗，請檢查防毒軟件或網絡設定"),
+    (r"cookies database|decrypt", "讀不到瀏覽器 cookies，請改用 cookies.txt"),
+    (r"private|friends", "私人影片，需要有權限的帳戶登入"),
+    (r"log ?in|login|cookies|not a bot|empty media response|rate.?limit",
+     "網站要求登入，請設定「登入資料」後重試"),
+    (r"unsupported url|no video|cannot parse", "找不到影片；請檢查連結，或按「更新 yt-dlp」"),
+    (r"unavailable|removed|404", "影片不存在或在你的地區無法觀看"),
+    (r"timed out|getaddrinfo|connection", "網絡連線失敗，請重試"),
+    (r"403", "網站拒絕下載，請按「更新 yt-dlp」後重試"),
+]
+
+
+def child_env():
+    """讓 yt-dlp 的 curl 連線（Instagram 會用到）也信任 Windows 憑證庫，驗證仍然開啟。"""
+    env = os.environ.copy()
+    if os.name != "nt" or "CURL_CA_BUNDLE" in env:
+        return env
+    try:
+        certs = ssl.create_default_context().get_ca_certs(binary_form=True)
+        if certs:
+            # 每個程序各用一個檔案，避免同時寫入
+            path = Path(tempfile.gettempdir()) / f"video-downloader-ca-{os.getpid()}.pem"
+            if not path.exists():
+                path.write_text("".join(map(ssl.DER_cert_to_PEM_cert, certs)), "ascii")
+            env["CURL_CA_BUNDLE"] = str(path)
+    except (OSError, ssl.SSLError):
+        pass
+    return env
+
+
+def detect_site(url):
+    """傳回網站名稱；不是有效的 http(s) 連結則傳回 None。"""
+    try:
+        parts = urlparse(url)
+        host = (parts.hostname or "").lower()
+    except ValueError:
+        return None
+    if parts.scheme not in ("http", "https") or not host:
+        return None
+    for name, domains in SITES.items():
+        if any(host == d or host.endswith("." + d) for d in domains):
+            return name
+    return "其他"
+
+
+def extract_urls(text):
+    """由任意文字抽出連結，去除重複並保持次序。"""
+    urls = (u.rstrip(".,;，。；、)）") for u in re.findall(r"https?://[^\s<>\"']+", text))
+    return [u for u in dict.fromkeys(urls) if detect_site(u)]
+
+
+def build_command(url, folder, quality, playlist=False, login=LOGIN_NONE, cookie_file=""):
+    # 檔名要分開：轉 MP3 後 yt-dlp 會刪除來源檔，同名的話會刪走已下載的 MP4
+    suffix = " (音訊)" if "-x" in QUALITIES[quality] else "%(height& {}p|)s"
+    cmd = [
+        *BASE_COMMAND, "--no-update", "--encoding", "utf-8", "--color", "never",
+        "--newline", "--progress", "--windows-filenames",
+        "-P", folder, "-o", f"%(title).100B [%(id)s]{suffix}.%(ext)s",
+        "--print", "before_dl:@@T|%(title)s",
+        "--print", "after_move:@@F|%(filepath)s",
+        "--progress-template",
+        "download:@@P|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|"
+        "%(progress.total_bytes_estimate)s|%(progress.speed)s|%(progress.eta)s",
+        "--progress-template", "postprocess:@@M|",
+        *QUALITIES[quality],
+    ]
+    if playlist:
+        cmd.append("--yes-playlist")
+    else:
+        cmd.append("--no-playlist")
+        # 純播放清單／頻道連結不受 --no-playlist 影響，所以只取第一條。
+        # IG 多影片貼文也算「清單」，但應該整份下載，故只限 YouTube。
+        if detect_site(url) == "YouTube":
+            cmd += ["--playlist-items", "1"]
+    if login == LOGIN_FIREFOX:
+        cmd += ["--cookies-from-browser", "firefox"]
+    elif login == LOGIN_FILE and cookie_file:
+        cmd += ["--cookies", cookie_file]
+    return cmd + ["--", url]
+
+
+def _number(text):
+    try:
+        return float(text)
+    except ValueError:
+        return None
+
+
+def parse_progress(line):
+    """把 @@P 行轉為 (百分比或 None, 顯示文字)。"""
+    done, total, estimate, speed, eta = (_number(x) for x in line.split("|")[1:6])
+    total = total or estimate
+    percent = min(100.0, done / total * 100) if done is not None and total else None
+    bits = [f"{percent:.0f}%" if percent is not None else f"{(done or 0) / 1048576:.1f} MB"]
+    if speed:
+        bits.append(f"{speed / 1048576:.1f} MB/s")
+    if eta is not None:
+        bits.append(f"剩 {int(eta) // 60}:{int(eta) % 60:02d}")
+    return percent, "  ".join(bits)
+
+
+def explain_error(raw):
+    for pattern, hint in ERROR_HINTS:
+        if re.search(pattern, raw, re.I):
+            return hint
+    return "下載失敗（雙擊查看詳情）"
+
+
+class Job:
+    def __init__(self, row, url, command):
+        self.row, self.url, self.command = row, url, command
+        self.process = None
+        self.cancelled = False
+        self.state = "queued"  # queued / running / done / failed / cancelled
+        self.files, self.log = [], ""
+
+
+def run_job(job, emit, env=None):
+    """在背景執行緒執行；emit(kind, job, value) 必須可跨執行緒使用。"""
+    errors, tail = [], deque(maxlen=30)
+    try:
+        job.process = subprocess.Popen(
+            job.command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            stdin=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace",
+            env=env, creationflags=NO_WINDOW)
+        if job.cancelled:  # 剛好在啟動一刻按了取消
+            kill_tree(job.process)
+        for line in job.process.stdout:
+            line = line.strip()
+            if line.startswith("@@P|"):
+                emit("progress", job, parse_progress(line))
+            elif line.startswith("@@M|"):
+                emit("status", job, "合併／轉檔中…")
+            elif line.startswith("@@T|"):
+                emit("title", job, line[4:])
+            elif line.startswith("@@F|"):
+                job.files.append(line[4:])
+            elif line:
+                tail.append(line)
+                if line.startswith("ERROR"):
+                    errors.append(line)
+        code = job.process.wait()
+    except OSError as exc:
+        errors.append(str(exc))
+        code = -1
+    job.log = "\n".join(errors or tail)
+    if job.cancelled:
+        emit("end", job, "cancelled")
+    elif code == 0 and job.files:
+        emit("end", job, "done")
+    else:
+        emit("end", job, "failed")
+
+
+def kill_tree(process):
+    if process and process.poll() is None:
+        if os.name == "nt":  # 連同 yt-dlp 開啟的 ffmpeg 一併結束
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)],
+                           capture_output=True, creationflags=NO_WINDOW)
+        else:
+            process.kill()
+
+
+class App(tk.Tk):
+    def __init__(self):
+        super().__init__()
+        self.child_env = child_env()
+        self.title("影片下載器 – YouTube / Facebook / Instagram")
+        self.geometry("900x620")
+        self.minsize(760, 520)
+        self.option_add("*Font", ("Microsoft JhengHei UI", 10))
+        style = ttk.Style(self)
+        style.configure(".", font=("Microsoft JhengHei UI", 10))
+        style.configure("Treeview", rowheight=28)
+
+        self.events = queue.Queue()
+        self.jobs = {}
+        saved = self.load_settings()
+        self.folder = tk.StringVar(value=saved.get("folder") or str(Path.home() / "Downloads"))
+        quality = saved.get("quality")
+        self.quality = tk.StringVar(value=quality if quality in QUALITIES else next(iter(QUALITIES)))
+        self.playlist = tk.BooleanVar(value=False)
+        self.login = tk.StringVar(value=LOGIN_NONE)
+        self.cookie_file = ""
+        self.build_ui()
+        self.protocol("WM_DELETE_WINDOW", self.on_close)
+        self.after(100, self.pump)
+        self.after(300, self.check_tools)
+
+    # ---------- 介面 ----------
+    def build_ui(self):
+        root = ttk.Frame(self, padding=14)
+        root.pack(fill="both", expand=True)
+        root.columnconfigure(0, weight=1)
+        root.rowconfigure(4, weight=1)
+
+        ttk.Label(root, text="貼上影片連結（可一次貼多條，每行一條）").grid(sticky="w")
+        self.url_box = tk.Text(root, height=4, wrap="none", relief="solid", borderwidth=1,
+                               padx=6, pady=6)
+        self.url_box.grid(row=1, sticky="ew", pady=(4, 10))
+        self.url_box.focus_set()
+
+        options = ttk.Frame(root)
+        options.grid(row=2, sticky="ew")
+        options.columnconfigure(1, weight=1)
+        ttk.Label(options, text="儲存位置").grid(row=0, column=0, sticky="w")
+        ttk.Entry(options, textvariable=self.folder).grid(row=0, column=1, columnspan=3,
+                                                          sticky="ew", padx=8)
+        ttk.Button(options, text="瀏覽…", command=self.pick_folder).grid(row=0, column=4)
+
+        ttk.Label(options, text="格式").grid(row=1, column=0, sticky="w", pady=8)
+        ttk.Combobox(options, textvariable=self.quality, values=list(QUALITIES),
+                     state="readonly", width=20).grid(row=1, column=1, sticky="w", padx=8)
+        ttk.Label(options, text="登入資料").grid(row=1, column=2)
+        box = ttk.Combobox(options, textvariable=self.login, state="readonly", width=20,
+                           values=[LOGIN_NONE, LOGIN_FIREFOX, LOGIN_FILE])
+        box.grid(row=1, column=3, padx=8)
+        box.bind("<<ComboboxSelected>>", self.pick_login)
+        ttk.Checkbutton(options, text="下載整個播放清單",
+                        variable=self.playlist).grid(row=1, column=4)
+
+        actions = ttk.Frame(root)
+        actions.grid(row=3, sticky="ew", pady=(4, 10))
+        ttk.Button(actions, text="⬇ 開始下載", command=self.add_jobs).pack(side="left")
+        ttk.Button(actions, text="貼上", command=self.paste).pack(side="left", padx=6)
+        self.update_button = ttk.Button(actions, text="更新 yt-dlp", command=self.update_ytdlp)
+        self.update_button.pack(side="right")
+
+        table = ttk.Frame(root)
+        table.grid(row=4, sticky="nsew")
+        table.columnconfigure(0, weight=1)
+        table.rowconfigure(0, weight=1)
+        self.tree = ttk.Treeview(table, columns=("site", "title", "status"), show="headings")
+        for name, text, width, stretch in (("site", "網站", 90, False), ("title", "影片", 430, True),
+                                           ("status", "狀態", 300, False)):
+            self.tree.heading(name, text=text, anchor="w")
+            self.tree.column(name, width=width, stretch=stretch)
+        self.tree.tag_configure("done", foreground="#15803d")
+        self.tree.tag_configure("failed", foreground="#b91c1c")
+        self.tree.tag_configure("cancelled", foreground="#6b7280")
+        scroll = ttk.Scrollbar(table, command=self.tree.yview)
+        self.tree.configure(yscrollcommand=scroll.set)
+        self.tree.grid(row=0, column=0, sticky="nsew")
+        scroll.grid(row=0, column=1, sticky="ns")
+        self.tree.bind("<<TreeviewSelect>>", lambda _e: self.show_progress())
+        self.tree.bind("<Double-1>", self.on_double_click)
+
+        self.bar = ttk.Progressbar(root, maximum=100)
+        self.bar.grid(row=5, sticky="ew", pady=8)
+        bottom = ttk.Frame(root)
+        bottom.grid(row=6, sticky="ew")
+        ttk.Button(bottom, text="取消所選", command=self.cancel_selected).pack(side="left")
+        ttk.Button(bottom, text="重試所選", command=self.retry_selected).pack(side="left", padx=6)
+        ttk.Button(bottom, text="清除已結束", command=self.clear_finished).pack(side="left")
+        ttk.Button(bottom, text="開啟資料夾", command=self.open_folder).pack(side="right")
+
+    # ---------- 設定 ----------
+    @staticmethod
+    def load_settings():
+        try:
+            data = json.loads(SETTINGS_FILE.read_text("utf-8"))
+            return data if isinstance(data, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def save_settings(self):
+        try:
+            SETTINGS_FILE.write_text(json.dumps(
+                {"folder": self.folder.get(), "quality": self.quality.get()},
+                ensure_ascii=False, indent=2), "utf-8")
+        except OSError:
+            pass
+
+    def check_tools(self):
+        missing = [t for t in ("yt-dlp", "ffmpeg") if not shutil.which(t)]
+        if missing:
+            messagebox.showwarning("缺少工具", "找不到：" + "、".join(missing) +
+                                   "\n\n請先執行同一資料夾內的 install.bat，然後重新開啟程式。")
+
+    def pick_folder(self):
+        chosen = filedialog.askdirectory(initialdir=self.folder.get())
+        if chosen:
+            self.folder.set(os.path.normpath(chosen))
+
+    def pick_login(self, _event=None):
+        if self.login.get() == LOGIN_FILE:
+            self.cookie_file = filedialog.askopenfilename(
+                title="選擇 cookies.txt", filetypes=[("cookies.txt", "*.txt"), ("所有檔案", "*.*")])
+            if not self.cookie_file:
+                self.login.set(LOGIN_NONE)
+
+    def paste(self):
+        try:
+            self.url_box.insert("end", self.clipboard_get().strip() + "\n")
+        except tk.TclError:
+            pass
+
+    # ---------- 下載工作 ----------
+    def add_jobs(self):
+        urls = extract_urls(self.url_box.get("1.0", "end"))
+        if not urls:
+            messagebox.showinfo("沒有連結", "請先貼上以 http:// 或 https:// 開頭的影片連結。")
+            return
+        folder = self.folder.get().strip()
+        try:
+            if not folder:
+                raise OSError("未選擇資料夾")
+            os.makedirs(folder, exist_ok=True)
+        except OSError as exc:
+            messagebox.showerror("無法使用儲存位置", str(exc))
+            return
+        for url in urls:
+            command = build_command(url, folder, self.quality.get(), self.playlist.get(),
+                                    self.login.get(), self.cookie_file)
+            row = self.tree.insert("", "end", values=(detect_site(url), url, "等候中"))
+            self.jobs[row] = Job(row, url, command)
+        self.url_box.delete("1.0", "end")
+        self.save_settings()
+        self.start_waiting()
+
+    def start_waiting(self):
+        running = sum(j.state == "running" for j in self.jobs.values())
+        # 同一連結不同時下載，避免兩個程序寫入同一個暫存檔
+        busy = {j.url for j in self.jobs.values() if j.state == "running"}
+        for job in self.jobs.values():
+            if running >= MAX_PARALLEL:
+                break
+            if job.state == "queued" and job.url not in busy:
+                job.state = "running"
+                busy.add(job.url)
+                running += 1
+                self.tree.set(job.row, "status", "讀取影片資料…")
+                threading.Thread(target=run_job, args=(job, self.emit, self.child_env),
+                                 daemon=True).start()
+
+    def emit(self, kind, job, value):
+        self.events.put((kind, job, value))
+
+    def pump(self):
+        """tkinter 只可由主執行緒更新，所以背景事件都在這裡處理。"""
+        while True:
+            try:
+                kind, job, value = self.events.get_nowait()
+            except queue.Empty:
+                break
+            if kind == "updated":
+                self.update_button.config(state="normal")
+                messagebox.showinfo("更新 yt-dlp", value)
+            elif kind == "title":
+                self.tree.set(job.row, "title", value)
+            elif kind == "status":
+                self.tree.set(job.row, "status", value)
+            elif kind == "progress":
+                job.percent = value[0]
+                self.tree.set(job.row, "status", value[1])
+            elif kind == "end":
+                job.state = value
+                job.percent = 100 if value == "done" else 0
+                text = {"done": "✔ 完成", "cancelled": "已取消"}.get(value) or \
+                    "✘ " + explain_error(job.log)
+                self.tree.set(job.row, "status", text)
+                self.tree.item(job.row, tags=(value,))
+                self.start_waiting()
+            self.show_progress()
+        self.after(100, self.pump)
+
+    def show_progress(self):
+        selected = [self.jobs[r] for r in self.tree.selection()]
+        running = [j for j in self.jobs.values() if j.state == "running"]
+        job = (selected or running or [None])[0]
+        self.bar["value"] = getattr(job, "percent", None) or 0
+
+    def cancel_selected(self):
+        for row in self.tree.selection():
+            job = self.jobs[row]
+            if job.state == "queued":
+                job.state = "cancelled"
+                self.tree.set(row, "status", "已取消")
+                self.tree.item(row, tags=("cancelled",))
+            elif job.state == "running":
+                job.cancelled = True
+                self.tree.set(row, "status", "取消中…")
+                kill_tree(job.process)
+
+    def retry_selected(self):
+        for row in self.tree.selection():
+            old = self.jobs[row]
+            if old.state in ("failed", "cancelled"):
+                # 套用現時的登入／格式設定，例如補回 cookies 後重試
+                self.jobs[row] = Job(row, old.url, build_command(
+                    old.url, self.folder.get(), self.quality.get(), self.playlist.get(),
+                    self.login.get(), self.cookie_file))
+                self.tree.set(row, "status", "等候中")
+                self.tree.item(row, tags=())
+        self.start_waiting()
+
+    def clear_finished(self):
+        for row, job in list(self.jobs.items()):
+            if job.state in ("done", "failed", "cancelled"):
+                self.tree.delete(row)
+                del self.jobs[row]
+
+    def on_double_click(self, event):
+        job = self.jobs.get(self.tree.identify_row(event.y))
+        if not job:
+            return
+        if job.state == "done" and os.path.exists(job.files[0]):
+            os.startfile(job.files[0])
+        elif job.state == "failed":
+            messagebox.showerror("錯誤詳情", job.log[-1500:] or "沒有詳細資料")
+
+    def open_folder(self):
+        if os.path.isdir(self.folder.get()):
+            os.startfile(self.folder.get())
+
+    def update_ytdlp(self):
+        if any(j.state == "running" for j in self.jobs.values()):
+            messagebox.showinfo("更新 yt-dlp", "請等下載完成後再更新。")
+            return
+        self.update_button.config(state="disabled")
+
+        def work():
+            try:
+                result = subprocess.run([*BASE_COMMAND, "-U"], capture_output=True,
+                                        text=True, errors="replace", creationflags=NO_WINDOW)
+                text = (result.stdout + result.stderr).strip()[-800:]
+            except OSError as exc:
+                text = str(exc)
+            self.emit("updated", None, text)
+        threading.Thread(target=work, daemon=True).start()
+
+    def on_close(self):
+        running = [j for j in self.jobs.values() if j.state == "running"]
+        if running and not messagebox.askyesno("離開", "仍有影片下載中，確定要離開？"):
+            return
+        for job in running:
+            job.cancelled = True
+            kill_tree(job.process)
+        self.save_settings()
+        (Path(tempfile.gettempdir()) / f"video-downloader-ca-{os.getpid()}.pem").unlink(missing_ok=True)
+        self.destroy()
+
+
+if __name__ == "__main__":
+    App().mainloop()

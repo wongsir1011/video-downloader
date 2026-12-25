@@ -1,0 +1,4 @@
+settings.json
+cookies*.txt
+__pycache__/
+.vercel/

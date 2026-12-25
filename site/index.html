@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-HK">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>影片下載器</title>
+<meta name="description" content="免費 Windows 桌面程式，貼上連結即可下載 YouTube、Facebook 及 Instagram 影片，支援 MP4 和 MP3。">
+<meta property="og:title" content="影片下載器">
+<meta property="og:description" content="貼上連結，把 YouTube、Facebook 及 Instagram 影片存到電腦。">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%230b5d63'/><path d='M16 7v12m-6-5 6 6 6-6M9 25h14' fill='none' stroke='white' stroke-width='3'/></svg>">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0d1416);--ink:light-dark(#14161a,#e8eeee);--soft:light-dark(#50595b,#a9b6b7);--teal:#0b5d63;--link:light-dark(#0b5d63,#7fd0d4);--line:light-dark(#d5dcdc,#2b383a);--sun:#ffd34d}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:24px}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.7 "Noto Sans TC","Microsoft JhengHei",sans-serif;overflow-x:clip}
+.band{padding:clamp(40px,6vw,80px) max(5vw,16px)}
+.in{max-width:1160px;margin:auto}
+h1,h2,h3,p{margin:0}
+h1{font-size:clamp(34px,5vw,52px);line-height:1.2}
+h2{font-size:clamp(26px,3vw,34px);line-height:1.3;margin-bottom:28px}
+h3{font-size:20px;margin-bottom:6px}
+a{color:var(--link);text-underline-offset:4px}
+:focus-visible{outline:3px solid var(--sun);outline-offset:3px}
+.top{background:var(--teal);color:#fff;padding-top:20px;padding-bottom:0;overflow:hidden}
+.top a{color:#fff}
+nav{display:flex;flex-wrap:wrap;gap:4px 24px;align-items:center;margin-bottom:clamp(32px,5vw,64px)}
+nav b{margin-right:auto;font-size:18px}
+nav a{padding:9px 0;text-decoration:none}
+nav a:hover{text-decoration:underline}
+.hero{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:clamp(28px,4vw,56px);align-items:center}
+.hero p{margin:18px 0 28px;max-width:32em}
+.top a.get,a.get{display:inline-block;background:var(--sun);color:#14161a;font-weight:700;text-decoration:none;padding:13px 26px;border-radius:8px}
+a.get:hover{background:#ffdf7d}
+.hero small{display:block;margin-top:14px;font-size:14px}
+figure{margin:0}
+figure img{display:block;width:100%;height:auto;border-radius:10px 10px 0 0;box-shadow:0 -4px 40px #0006}
+figcaption{font-size:13px;padding:0 0 10px}
+.three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:32px clamp(24px,4vw,56px);padding:0;margin:0;list-style:none}
+.three li{border-top:2px solid var(--link);padding-top:16px}
+.three p,dd{color:var(--soft)}
+code{background:light-dark(#e9f0f0,#1b282a);padding:2px 6px;border-radius:4px;font-size:.9em}
+.tint{background:light-dark(#e9f0f0,#142022)}
+.tint code{background:light-dark(#fff,#0d1416)}
+.note{margin-top:28px;max-width:46em}
+dl{margin:0;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr)}
+dt,dd{margin:0;padding:18px 0;border-top:1px solid var(--line)}
+dt{font-weight:700;padding-right:24px}
+footer{background:var(--teal);color:#fff;font-size:15px}
+footer a{color:#fff}
+footer p+p{margin-top:10px}
+@media(max-width:760px){.hero,.three,dl{grid-template-columns:minmax(0,1fr)}dd{border:0;padding-top:0}dt{padding-bottom:4px}}
+</style>
+</head>
+<body>
+<header class="band top"><div class="in">
+  <nav><b>影片下載器</b><a href="#install">安裝</a><a href="#login">登入影片</a><a href="#faq">常見問題</a><a href="https://github.com/wongsir1011/video-downloader">GitHub</a></nav>
+  <div class="hero">
+    <div>
+      <h1>貼上連結，影片就存到電腦</h1>
+      <p>支援 YouTube、Facebook 和 Instagram 的 Windows 桌面程式。免費、公開原始碼，影片直接下載到你的電腦，不經本網站。</p>
+      <a class="get" href="/download/video-downloader.zip" download>下載 Windows 版</a>
+      <small>Windows 10／11，ZIP 檔。首次使用要安裝所需工具。</small>
+    </div>
+    <figure><figcaption>程式畫面，清單內為示範資料</figcaption><img src="/app.png" width="900" height="560" alt="影片下載器的視窗，上方可貼連結和選格式，下方清單顯示三條影片的下載進度"></figure>
+  </div>
+</div></header>
+<main>
+<section class="band"><div class="in">
+  <h2>一次貼多條，格式自己選</h2>
+  <ul class="three">
+    <li><h3>MP4 或 MP3</h3><p>最佳畫質、1080p、720p、480p，或只要聲音。實際畫質視乎原片。</p></li>
+    <li><h3>排隊下載</h3><p>可一次貼上多條連結，同時下載兩條，並看到進度、速度和剩餘時間。</p></li>
+    <li><h3>失敗會說原因</h3><p>以中文說明失敗原因，可以重試。網站改版時，在程式內更新下載工具。</p></li>
+  </ul>
+</div></section>
+<section class="band tint" id="install"><div class="in">
+  <h2>三步安裝</h2>
+  <ol class="three">
+    <li><h3>解壓 ZIP</h3><p>下載後按右鍵選「解壓縮全部」。不要直接在 ZIP 內開啟程式。</p></li>
+    <li><h3>執行 <code>install.bat</code></h3><p>經微軟的 winget 安裝 Python、yt-dlp、FFmpeg 和 Deno，已有的會略過。</p></li>
+    <li><h3>開啟 <code>start.bat</code></h3><p>以後每次使用，雙擊這個檔案就可以。</p></li>
+  </ol>
+  <p class="note">程式沒有數碼簽署，Windows 可能會顯示安全提示。你可以先在 <a href="https://github.com/wongsir1011/video-downloader/tree/main/app">GitHub 查看原始碼</a>，再決定是否執行。</p>
+</div></section>
+<section class="band" id="login"><div class="in">
+  <h2>YouTube 要求登入時</h2>
+  <ol class="three">
+    <li><h3>用 Firefox 登入</h3><p>在普通視窗登入 YouTube。隱私視窗的登入狀態不會存檔，程式讀不到。</p></li>
+    <li><h3>選擇登入資料</h3><p>在程式的「登入資料」選「Firefox 的登入狀態」。</p></li>
+    <li><h3>再試一次</h3><p>選取失敗的影片，按「重試所選」。Instagram 和 Facebook 也適用。</p></li>
+  </ol>
+  <p class="note">登入狀態只會由你電腦上的 yt-dlp 用來連接影片網站，不會傳到本網站。大量下載可能令帳戶受限制，建議使用次要帳戶。</p>
+</div></section>
+<section class="band tint" id="faq"><div class="in">
+  <h2>常見問題</h2>
+  <dl>
+    <dt>有 Mac 或手機版嗎？</dt><dd>沒有，目前只支援 Windows。</dd>
+    <dt>出現「429」怎麼辦？</dt><dd>代表網站認為請求太多。等一段時間再試，並減少一次下載的數量。</dd>
+    <dt>以前可以，現在不行？</dt><dd>影片網站經常改版。先按程式內的「更新 yt-dlp」，再重試。</dd>
+    <dt>可以下載私人影片嗎？</dt><dd>只限你的帳戶本身有權觀看的影片。</dd>
+  </dl>
+</div></section>
+</main>
+<footer class="band"><div class="in">
+  <p>請只下載你擁有或已獲授權的影片，並遵守各平台條款及版權法例。</p>
+  <p>本程式與 YouTube、Facebook 及 Instagram 無關，下載功能由 <a href="https://github.com/yt-dlp/yt-dlp">yt-dlp</a> 提供。</p>
+</div></footer>
+</body>
+</html>
