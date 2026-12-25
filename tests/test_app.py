@@ -100,6 +100,7 @@ app.cancel_selected()
 wait(lambda: all(j.state not in ("queued", "running") for j in jobs))
 assert [j.state for j in jobs] == ["done", "done", "failed", "cancelled"], [(j.state, j.log) for j in jobs]
 assert slow.process.poll() is not None
+assert all(j.temp and not Path(j.temp).exists() for j in jobs), "留下了暫存檔"
 names = sorted(p.suffix for p in (tmp / "out").iterdir() if p.suffix != ".part")
 assert names == [".mp3", ".mp4"], names
 app.on_close()

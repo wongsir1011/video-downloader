@@ -241,6 +241,7 @@ class Job:
     def __init__(self, row, url, command):
         self.row, self.url, self.command = row, url, command
         self.process = None
+        self.temp = None
         self.cancelled = False
         self.state = "queued"  # queued / running / done / failed / cancelled
         self.files, self.log = [], ""
@@ -250,6 +251,9 @@ def run_job(job, emit, env=None):
     """在背景執行緒執行；emit(kind, job, value) 必須可跨執行緒使用。"""
     errors, tail = [], deque(maxlen=30)
     try:
+        # 取消時 yt-dlp 來不及清理自己的暫存檔，所以給它獨立資料夾，完結後整個刪除
+        job.temp = tempfile.mkdtemp(prefix="video-downloader-")
+        env = {**(env or os.environ), "TEMP": job.temp, "TMP": job.temp, "TMPDIR": job.temp}
         job.process = subprocess.Popen(
             job.command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             stdin=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace",
@@ -275,6 +279,7 @@ def run_job(job, emit, env=None):
     except OSError as exc:
         errors.append(str(exc))
         code = -1
+    remove_temp(job)
     job.log = "\n".join(errors or tail)
     if job.cancelled:
         emit("end", job, "cancelled")
@@ -282,6 +287,15 @@ def run_job(job, emit, env=None):
         emit("end", job, "done")
     else:
         emit("end", job, "failed")
+
+
+def remove_temp(job):
+    for _ in range(10):  # 程序剛結束時，檔案可能仍被鎖住片刻
+        if not job.temp or not os.path.exists(job.temp):
+            return
+        shutil.rmtree(job.temp, ignore_errors=True)
+        if os.path.exists(job.temp):
+            time.sleep(0.2)
 
 
 def kill_tree(process):
@@ -641,6 +655,7 @@ class App(tk.Tk):
         for job in running:
             job.cancelled = True
             kill_tree(job.process)
+            remove_temp(job)
         self.save_settings()
         (Path(tempfile.gettempdir()) / f"video-downloader-ca-{os.getpid()}.pem").unlink(missing_ok=True)
         self.destroy()
