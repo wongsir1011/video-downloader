@@ -1,11 +1,16 @@
-name: Release Android
+name: Release
 on:
   push:
     tags: ["v*"]
 permissions:
   contents: write
 jobs:
+  windows:
+    uses: ./.github/workflows/windows.yml
+    permissions:
+      contents: read
   release:
+    needs: windows
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -22,6 +27,8 @@ jobs:
           KEYSTORE: ${{ secrets.KEYSTORE_BASE64 }}
         run: echo "$KEYSTORE" | base64 -d > "$KEYSTORE_FILE"
       - run: gradle -p android assembleRelease
+      - uses: actions/download-artifact@v4
+        with: { name: windows-exe }
       - name: Check signature and publish
         env:
           GH_TOKEN: ${{ github.token }}
@@ -31,4 +38,4 @@ jobs:
           mv $OUT/app-armeabi-v7a-release.apk video-downloader-android-armeabi-v7a.apk
           SIGNER=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner
           for f in video-downloader-android*.apk; do "$SIGNER" verify --print-certs "$f"; done
-          gh release create "$GITHUB_REF_NAME" video-downloader-android*.apk --title "影片下載器 $GITHUB_REF_NAME" --notes "Android 版 APK。一般手機請下載 video-downloader-android.apk。"
+          gh release create "$GITHUB_REF_NAME" VideoDownloader.exe video-downloader-android*.apk --title "影片下載器 $GITHUB_REF_NAME" --notes "Windows：VideoDownloader.exe，免安裝。Android：一般手機請下載 video-downloader-android.apk。EXE 的 SHA-256：$(sha256sum VideoDownloader.exe | cut -d' ' -f1)"

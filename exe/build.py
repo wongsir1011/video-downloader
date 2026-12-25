@@ -41,7 +41,10 @@ with zipfile.ZipFile(io.BytesIO(fetch("ffmpeg"))) as z:
             (tools / "FFMPEG_LICENSE.txt").write_bytes(z.read(item))
 shutil.copy(HERE / "THIRD_PARTY.txt", tools)
 shutil.copy(HERE / "tools.json", tools / "bundle-sources.json")
-(tools / "bundle.json").write_text(
+with zipfile.ZipFile(BUILD / "tools.zip", "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+    for file in sorted(tools.iterdir()):
+        z.write(file, file.name)
+(BUILD / "bundle.json").write_text(
     json.dumps({name: tool["version"] for name, tool in SOURCES.items()}), "utf-8")
 
 icon = Image.new("RGBA", (256, 256))
@@ -64,7 +67,8 @@ numbers = tuple([*map(int, VERSION.split(".")), 0, 0, 0][:4])
 
 PyInstaller.__main__.run([
     str(HERE / "main.py"), "--name", "VideoDownloader", "--onefile", "--windowed", "--noconfirm", "--noupx",
-    "--paths", str(ROOT / "app"), "--add-data", f"{tools};tools", "--icon", str(BUILD / "icon.ico"),
+    "--paths", str(ROOT / "app"), "--add-data", f"{BUILD / 'tools.zip'};.",
+    "--add-data", f"{BUILD / 'bundle.json'};.", "--splash", str(HERE / "splash.png"), "--icon", str(BUILD / "icon.ico"),
     "--version-file", str(BUILD / "version.txt"), "--distpath", str(ROOT / "dist"),
     "--workpath", str(BUILD / "work"), "--specpath", str(BUILD)])
 exe = ROOT / "dist/VideoDownloader.exe"

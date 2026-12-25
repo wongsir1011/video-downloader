@@ -8,8 +8,18 @@ from pathlib import Path
 
 import downloader
 
+try:
+    import pyi_splash  # 開啟畫面，只在打包後存在
+except ImportError:
+    pyi_splash = None
+
 # PyInstaller 會改動 DLL 搜尋路徑，還原後才開啟 yt-dlp 等外部程式
 ctypes.windll.kernel32.SetDllDirectoryW(None)
+
+
+def close_splash():
+    if pyi_splash:
+        pyi_splash.close()
 
 
 def self_test(url, folder, report):
@@ -18,6 +28,7 @@ def self_test(url, folder, report):
     try:
         started = time.time()
         app = downloader.App()
+        close_splash()
 
         def wait(condition, seconds):
             end = time.time() + seconds
@@ -54,4 +65,7 @@ if __name__ == "__main__":
     if len(sys.argv) == 5 and sys.argv[1] == "--self-test":
         self_test(*sys.argv[2:])
     else:
-        downloader.App().mainloop()
+        app = downloader.App()
+        app.update()
+        close_splash()
+        app.mainloop()

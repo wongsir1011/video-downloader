@@ -64,8 +64,8 @@ footer p+p{margin-top:10px}
     <div>
       <h1>貼上連結，影片就存下來</h1>
       <p>支援 YouTube、Facebook 和 Instagram 的免費程式，有 Windows、macOS 和 Android 版。原始碼公開，影片直接下載到你的裝置，不經本網站。</p>
-      <div class="gets"><a class="get" href="/download/video-downloader.zip" download>下載 Windows 版</a><a class="get" href="/download/video-downloader-mac.zip" download>下載 macOS 版</a><a class="get" href="https://github.com/wongsir1011/video-downloader/releases/latest/download/video-downloader-android.apk">下載 Android 版</a></div>
-      <small>電腦版首次使用要安裝所需工具，請看<a href="#install">安裝步驟</a>。</small>
+      <div class="gets"><a class="get" href="https://github.com/wongsir1011/video-downloader/releases/latest/download/VideoDownloader.exe">下載 Windows 版</a><a class="get" href="/download/video-downloader-mac.zip" download>下載 macOS 版</a><a class="get" href="https://github.com/wongsir1011/video-downloader/releases/latest/download/video-downloader-android.apk">下載 Android 版</a></div>
+      <small>Windows 版是單一 EXE，免安裝。其他版本請看<a href="#install">安裝步驟</a>。</small>
     </div>
     <figure><figcaption>程式畫面，清單內為示範資料</figcaption><img src="/app.png" width="900" height="560" alt="影片下載器的視窗，上方可貼連結和選格式，下方清單顯示三條影片的下載進度"></figure>
   </div>
@@ -80,14 +80,14 @@ footer p+p{margin-top:10px}
   </ul>
 </div></section>
 <section class="band tint" id="install"><div class="in">
-  <h2>三步安裝</h2>
+  <h2>安裝和開啟</h2>
   <h3 class="os">Windows 10／11</h3>
   <ol class="three">
-    <li><h3>解壓 ZIP</h3><p>下載後按右鍵選「解壓縮全部」。不要直接在 ZIP 內開啟程式。</p></li>
-    <li><h3>執行 <code>install.bat</code></h3><p>經微軟的 winget 安裝 Python、yt-dlp、FFmpeg 和 Deno，已有的會略過。</p></li>
-    <li><h3>開啟 <code>start.bat</code></h3><p>以後每次使用，雙擊這個檔案就可以。</p></li>
+    <li><h3>下載 EXE</h3><p>所需元件已全部內置，不用安裝 Python 或其他工具。</p></li>
+    <li><h3>雙擊開啟</h3><p>首次開啟要準備內置元件，需時較長。檔案可以放在任何位置。</p></li>
+    <li><h3>按提示更新</h3><p>程式每日檢查 yt-dlp 新版本。見到提示時，按「更新 yt-dlp」便可。</p></li>
   </ol>
-  <p class="note">程式沒有數碼簽署，Windows 可能會顯示安全提示。你可以先在 <a href="https://github.com/wongsir1011/video-downloader/tree/main/app">GitHub 查看原始碼</a>，再決定是否執行。</p>
+  <p class="note">程式沒有數碼簽署，Windows 或防毒軟件可能會顯示安全提示。你可以先在 <a href="https://github.com/wongsir1011/video-downloader/tree/main/app">GitHub 查看原始碼</a>，再決定是否執行，或改用<a href="/download/video-downloader.zip" download>原始碼 ZIP 版</a>，自行安裝工具。移除程式時，刪除 EXE 和 <code>%LOCALAPPDATA%\VideoDownloader</code> 資料夾即可。</p>
   <h3 class="os next">macOS</h3>
   <ol class="three">
     <li><h3>安裝 Homebrew</h3><p>按 <a href="https://brew.sh">brew.sh</a> 的官方步驟安裝，已有的可略過。然後解壓下載的 ZIP。</p></li>
@@ -106,7 +106,7 @@ footer p+p{margin-top:10px}
 <section class="band" id="login"><div class="in">
   <h2>YouTube 要求登入時</h2>
   <ol class="three">
-    <li><h3>用 Firefox 登入</h3><p>在普通視窗登入 YouTube。隱私視窗的登入狀態不會存檔，程式讀不到。</p></li>
+    <li><h3>用 Firefox 登入</h3><p>未有 Firefox，可到<a href="https://www.firefox.com/">官方網站</a>免費下載。用普通視窗登入 YouTube，隱私視窗的登入狀態不會存檔，程式讀不到。</p></li>
     <li><h3>選擇登入資料</h3><p>在程式的「登入資料」選「Firefox 的登入狀態」。</p></li>
     <li><h3>再試一次</h3><p>選取失敗的影片，按「重試所選」。Instagram 和 Facebook 也適用。</p></li>
   </ol>
@@ -118,7 +118,7 @@ footer p+p{margin-top:10px}
   <dl>
     <dt>有 iPhone 版嗎？</dt><dd>沒有。App Store 不容許這類下載程式。</dd>
     <dt>出現「429」怎麼辦？</dt><dd>代表網站認為請求太多。等一段時間再試，並減少一次下載的數量。</dd>
-    <dt>以前可以，現在不行？</dt><dd>影片網站經常改版。先按程式內的「更新 yt-dlp」，再重試。</dd>
+    <dt>以前可以，現在不行？</dt><dd>影片網站經常改版。程式會自動檢查 yt-dlp 新版本，按「更新 yt-dlp」後再重試。</dd>
     <dt>可以下載私人影片嗎？</dt><dd>只限你的帳戶本身有權觀看的影片。</dd>
   </dl>
 </div></section>

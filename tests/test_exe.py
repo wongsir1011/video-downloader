@@ -46,7 +46,8 @@ run("second")
 
 # 換成舊版 yt-dlp：開啟時應該提示，更新後可以繼續用，也不會被內置版本蓋回舊版
 tool = home / "bin/yt-dlp.exe"
-subprocess.run([str(tool), "--update-to", "stable@2026.11.23"], env=env, check=True, timeout=120)
+subprocess.run([str(tool), "--ignore-config", "--compat-options", "no-certifi",
+                "--update-to", "stable@2026.11.23"], env=env, check=True, timeout=120)
 result = run("outdated")
 assert result["installed"] == "2026.11.23" and "有新版本" in result["notice"], result
 subprocess.run([str(tool), "--ignore-config", "--compat-options", "no-certifi", "-U"], env=env, check=True, timeout=120)

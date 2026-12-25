@@ -92,15 +92,17 @@ class MainActivity : Activity() {
     override fun onStart() {
         super.onStart()
         Downloads.listener = { adapter.notifyDataSetChanged() }
+        Downloads.onFailed = { checkUpdate(0.2) } // 網站改版是常見原因
         adapter.notifyDataSetChanged()
     }
 
     override fun onStop() {
         Downloads.listener = null
+        Downloads.onFailed = null
         super.onStop()
     }
 
-    private fun checkUpdate() = Downloads.checkUpdate(this) { latest -> update.text = "有新版 $latest，按此更新" }
+    private fun checkUpdate(hours: Double = 24.0) = Downloads.checkUpdate(this, (hours * 3600_000).toLong()) { latest -> update.text = "有新版 $latest，按此更新" }
 
     /** 由 YouTube 等 APP 按「分享」傳來的連結，只填入，不會自動下載。 */
     private fun receive(intent: Intent) {

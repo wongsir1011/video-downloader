@@ -78,8 +78,12 @@ class DownloadTest {
         val context = test.targetContext
         // 內置版本較舊，應該提示有新版；更新後便不再提示
         var found = ""
-        Downloads.checkUpdate(context, true) { found = it }
-        waitFor("new version found", 40) { found.isNotEmpty() }
+        for (attempt in 1..12) { // 模擬器剛開機時，網絡可能未就緒
+            Downloads.checkUpdate(context) { found = it }
+            Thread.sleep(5000)
+            if (found.isNotEmpty()) break
+        }
+        assertTrue("new version found", found.isNotEmpty())
         var message = ""
         Downloads.update(context) { message = it }
         waitFor("update", 90) { message.isNotEmpty() }

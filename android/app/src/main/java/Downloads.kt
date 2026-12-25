@@ -7,6 +7,7 @@ import android.media.MediaScannerConnection
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
@@ -37,6 +38,7 @@ class Job(val url: String, val quality: String, val playlist: Boolean) {
 object Downloads {
     val jobs = mutableListOf<Job>()
     var listener: (() -> Unit)? = null
+    var onFailed: (() -> Unit)? = null
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
     private lateinit var context: Context
@@ -92,15 +94,15 @@ object Downloads {
         }
     }
 
-    /** 背景檢查有沒有新版 yt-dlp，每日最多一次；有新版才呼叫 found。 */
-    fun checkUpdate(context: Context, force: Boolean = false, found: (String) -> Unit) {
+    /** 背景檢查有沒有新版 yt-dlp，maxAge 毫秒內不會重複上網查；有新版才呼叫 found。 */
+    fun checkUpdate(context: Context, maxAge: Long = DAY, found: (String) -> Unit) {
         val app = context.applicationContext
         val prefs = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
         thread {
             try {
                 val now = System.currentTimeMillis()
                 var latest = prefs.getString("latest", null)
-                if (force || latest == null || now - prefs.getLong("checked", 0) !in 0 until DAY) {
+                if (latest == null || now - prefs.getLong("checked", 0) !in 0 until maxAge) {
                     val connection = URL("https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest")
                         .openConnection() as HttpURLConnection
                     connection.connectTimeout = 15000
@@ -110,8 +112,8 @@ object Downloads {
                 }
                 val installed = YoutubeDL.getInstance().version(app) ?: BUNDLED
                 if (latest != null && Rules.isNewer(latest, installed)) main.post { found(latest) }
-            } catch (_: Exception) {
-                // 沒有網絡時不打擾用戶
+            } catch (e: Exception) {
+                Log.w("VideoDownloader", "update check failed", e) // 沒有網絡時不打擾用戶
             }
         }
     }
@@ -169,6 +171,7 @@ object Downloads {
                 State.CANCELLED -> "已取消"
                 else -> "✘ " + Rules.explain(job.log)
             }
+            if (state == State.FAILED) onFailed?.invoke()
         }
     }
 

@@ -14,6 +14,7 @@ import time
 import tkinter as tk
 import urllib.request
 import webbrowser
+import zipfile
 from collections import deque
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
@@ -117,11 +118,12 @@ def prepare_tools():
     """EXE 版：把內置元件放到可寫入的資料夾，令 yt-dlp 可以自行更新。"""
     if not FROZEN:
         return
-    source = Path(sys._MEIPASS) / "tools"
-    bundle = (source / "bundle.json").read_text("utf-8")
+    source = zipfile.ZipFile(Path(sys._MEIPASS) / "tools.zip")
+    names = source.namelist()
+    bundle = (Path(sys._MEIPASS) / "bundle.json").read_text("utf-8")
     marker = TOOLS_DIR / "bundle.json"
     if marker.exists() and marker.read_text("utf-8") == bundle and all(
-            (TOOLS_DIR / f.name).exists() for f in source.iterdir()):
+            (TOOLS_DIR / name).exists() for name in names):
         return
     TOOLS_DIR.mkdir(parents=True, exist_ok=True)
     keep = False  # 用戶已更新到較新的 yt-dlp 時，不要換回舊版
@@ -130,11 +132,12 @@ def prepare_tools():
             keep = parse_version(installed_version()) > parse_version(json.loads(bundle)["yt-dlp"])
         except (OSError, subprocess.SubprocessError):
             pass
-    for file in source.iterdir():
-        if file.name != "bundle.json" and not (keep and file.name == "yt-dlp.exe"):
-            temporary = TOOLS_DIR / (file.name + ".new")
-            shutil.copyfile(file, temporary)
-            os.replace(temporary, TOOLS_DIR / file.name)
+    for name in names:
+        if not (keep and name == "yt-dlp.exe"):
+            temporary = TOOLS_DIR / (name + ".new")
+            with source.open(name) as packed, open(temporary, "wb") as output:
+                shutil.copyfileobj(packed, output, 1 << 20)
+            os.replace(temporary, TOOLS_DIR / name)
     marker.write_text(bundle, "utf-8")  # 最後才寫，中途中斷時下次會重做
 
 
