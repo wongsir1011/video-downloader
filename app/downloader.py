@@ -4,8 +4,10 @@ import os
 import queue
 import re
 import shutil
+import signal
 import ssl
 import subprocess
+import sys
 import tempfile
 import threading
 import tkinter as tk
@@ -17,6 +19,12 @@ from urllib.parse import urlparse
 MAX_PARALLEL = 2
 SETTINGS_FILE = Path(__file__).with_name("settings.json")
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+IS_WINDOWS, IS_MAC = os.name == "nt", sys.platform == "darwin"
+FONT = ("PingFang TC", 13) if IS_MAC else ("Microsoft JhengHei UI", 10)
+INSTALLER = "install.command" if IS_MAC else "install.bat"
+if IS_MAC:  # 由 Finder 開啟時，PATH 未必包括 Homebrew
+    os.environ["PATH"] = os.pathsep.join(
+        ["/opt/homebrew/bin", "/usr/local/bin", os.environ.get("PATH", "")])
 
 SITES = {
     "YouTube": ("youtube.com", "youtu.be", "youtube-nocookie.com"),
@@ -54,7 +62,7 @@ ERROR_HINTS = [
 def child_env():
     """讓 yt-dlp 的 curl 連線（Instagram 會用到）也信任 Windows 憑證庫，驗證仍然開啟。"""
     env = os.environ.copy()
-    if os.name != "nt" or "CURL_CA_BUNDLE" in env:
+    if not IS_WINDOWS or "CURL_CA_BUNDLE" in env:
         return env
     try:
         certs = ssl.create_default_context().get_ca_certs(binary_form=True)
@@ -163,7 +171,8 @@ def run_job(job, emit, env=None):
         job.process = subprocess.Popen(
             job.command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             stdin=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace",
-            env=env, creationflags=NO_WINDOW)
+            env=env, creationflags=NO_WINDOW,
+            start_new_session=not IS_WINDOWS)
         if job.cancelled:  # 剛好在啟動一刻按了取消
             kill_tree(job.process)
         for line in job.process.stdout:
@@ -195,11 +204,21 @@ def run_job(job, emit, env=None):
 
 def kill_tree(process):
     if process and process.poll() is None:
-        if os.name == "nt":  # 連同 yt-dlp 開啟的 ffmpeg 一併結束
+        if IS_WINDOWS:  # 連同 yt-dlp 開啟的 ffmpeg 一併結束
             subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)],
                            capture_output=True, creationflags=NO_WINDOW)
         else:
-            process.kill()
+            try:
+                os.killpg(process.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+
+
+def open_path(path):
+    if IS_WINDOWS:
+        os.startfile(path)
+    else:
+        subprocess.Popen(["open" if IS_MAC else "xdg-open", path])
 
 
 class App(tk.Tk):
@@ -209,9 +228,9 @@ class App(tk.Tk):
         self.title("影片下載器 – YouTube / Facebook / Instagram")
         self.geometry("900x620")
         self.minsize(760, 520)
-        self.option_add("*Font", ("Microsoft JhengHei UI", 10))
+        self.option_add("*Font", FONT)
         style = ttk.Style(self)
-        style.configure(".", font=("Microsoft JhengHei UI", 10))
+        style.configure(".", font=FONT)
         style.configure("Treeview", rowheight=28)
 
         self.events = queue.Queue()
@@ -316,7 +335,7 @@ class App(tk.Tk):
         missing = [t for t in ("yt-dlp", "ffmpeg") if not shutil.which(t)]
         if missing:
             messagebox.showwarning("缺少工具", "找不到：" + "、".join(missing) +
-                                   "\n\n請先執行同一資料夾內的 install.bat，然後重新開啟程式。")
+                                   f"\n\n請先執行同一資料夾內的 {INSTALLER}，然後重新開啟程式。")
 
     def pick_folder(self):
         chosen = filedialog.askdirectory(initialdir=self.folder.get())
@@ -446,13 +465,13 @@ class App(tk.Tk):
         if not job:
             return
         if job.state == "done" and os.path.exists(job.files[0]):
-            os.startfile(job.files[0])
+            open_path(job.files[0])
         elif job.state == "failed":
             messagebox.showerror("錯誤詳情", job.log[-1500:] or "沒有詳細資料")
 
     def open_folder(self):
         if os.path.isdir(self.folder.get()):
-            os.startfile(self.folder.get())
+            open_path(self.folder.get())
 
     def update_ytdlp(self):
         if any(j.state == "running" for j in self.jobs.values()):
@@ -460,11 +479,14 @@ class App(tk.Tk):
             return
         self.update_button.config(state="disabled")
 
+        # Mac 版由 Homebrew 安裝，yt-dlp 不能自行更新
+        command = ["brew", "upgrade", "yt-dlp"] if IS_MAC else [*BASE_COMMAND, "-U"]
+
         def work():
             try:
-                result = subprocess.run([*BASE_COMMAND, "-U"], capture_output=True,
+                result = subprocess.run(command, capture_output=True,
                                         text=True, errors="replace", creationflags=NO_WINDOW)
-                text = (result.stdout + result.stderr).strip()[-800:]
+                text = (result.stdout + result.stderr).strip()[-800:] or "完成"
             except OSError as exc:
                 text = str(exc)
             self.emit("updated", None, text)

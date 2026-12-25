@@ -1,0 +1,36 @@
+name: macOS
+on:
+  push:
+    paths: ["app/**", "tests/**", "build.py", ".github/workflows/macos.yml"]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: 1
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unpack as a user would
+        run: |
+          python3 build.py
+          ditto -x -k site/download/video-downloader-mac.zip "$RUNNER_TEMP/dl"
+          test -x "$RUNNER_TEMP/dl/video-downloader/start.command"
+      - name: Install
+        run: '"$RUNNER_TEMP/dl/video-downloader/install.command"'
+      - name: Test downloads in the real window
+        run: python3.13 tests/test_app.py "$RUNNER_TEMP/dl/video-downloader" "$RUNNER_TEMP/screen.png"
+      - name: Start with start.command
+        run: |
+          "$RUNNER_TEMP/dl/video-downloader/start.command"
+          sleep 4
+          pgrep -fl downloader.py
+          pkill -f downloader.py
+      - name: HTTPS lookup
+        run: yt-dlp --ignore-config --compat-options no-certifi --simulate --print title https://archive.org/details/BigBuckBunny_124
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mac-screen
+          path: ${{ runner.temp }}/screen.png

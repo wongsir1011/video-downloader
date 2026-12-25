@@ -1,0 +1,83 @@
+"""整合測試：開啟真正的視窗，由本機伺服器下載測試影片。
+用法：python tests/test_app.py <downloader.py 所在資料夾> [截圖路徑]"""
+import functools
+import http.server
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+from urllib.parse import quote
+
+sys.dont_write_bytecode = True
+sys.stdout.reconfigure(encoding="utf-8")
+sys.path.insert(0, sys.argv[1])
+import downloader as d
+
+tmp = Path(tempfile.mkdtemp())
+(tmp / "srv").mkdir()
+d.SETTINGS_FILE = tmp / "settings.json"
+for name in ("測試影片.mp4", "slow.mp4"):
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=s=1280x720:d=10",
+                    "-f", "lavfi", "-i", "sine=d=10", "-c:v", "libx264", "-b:v", "3M",
+                    "-c:a", "aac", str(tmp / "srv" / name)], check=True)
+
+assert d.detect_site("https://m.youtube.com/watch?v=a") == "YouTube"
+assert d.detect_site("https://notyoutube.com/x") == "其他"
+assert d.detect_site("ftp://a") is None
+assert d.extract_urls("看 https://youtu.be/a。 https://youtu.be/a") == ["https://youtu.be/a"]
+
+
+class Handler(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def copyfile(self, source, output):
+        try:
+            while block := source.read(65536):
+                output.write(block)
+                if "slow" in self.path:
+                    time.sleep(0.5)
+        except OSError:
+            pass
+
+
+server = http.server.ThreadingHTTPServer(
+    ("127.0.0.1", 0), functools.partial(Handler, directory=str(tmp / "srv")))
+threading.Thread(target=server.serve_forever, daemon=True).start()
+base = f"http://127.0.0.1:{server.server_port}/"
+app = d.App()
+app.folder.set(str(tmp / "out"))
+qualities = list(d.QUALITIES)
+
+
+def wait(condition, seconds=60):
+    end = time.time() + seconds
+    while time.time() < end and not condition():
+        app.update()
+        time.sleep(0.02)
+    assert condition(), [(j.state, j.log) for j in app.jobs.values()]
+
+
+for path, quality in ((quote("測試影片.mp4"), 0), (quote("測試影片.mp4"), 4), ("none.mp4", 1), ("slow.mp4", 2)):
+    app.quality.set(qualities[quality])
+    app.url_box.insert("end", base + path)
+    app.add_jobs()
+jobs = list(app.jobs.values())
+slow = jobs[3]
+wait(lambda: getattr(slow, "percent", None))
+if len(sys.argv) > 2:
+    app.lift()
+    end = time.time() + 1
+    wait(lambda: time.time() > end)
+    subprocess.run(["screencapture", "-x", sys.argv[2]])
+app.tree.selection_set(slow.row)
+app.cancel_selected()
+wait(lambda: all(j.state not in ("queued", "running") for j in jobs))
+assert [j.state for j in jobs] == ["done", "done", "failed", "cancelled"], [(j.state, j.log) for j in jobs]
+assert slow.process.poll() is not None
+names = sorted(p.suffix for p in (tmp / "out").iterdir() if p.suffix != ".part")
+assert names == [".mp3", ".mp4"], names
+app.on_close()
+print("OK", sys.platform)
