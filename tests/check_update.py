@@ -12,7 +12,7 @@ for info in d.ssl.create_default_context().get_ca_certs():
         print("store has ISRG Root X2 until", info["notAfter"])
 outputs = {}
 for name, env in (("before", None), ("after", d.child_env())):
-    result = subprocess.run([*d.BASE_COMMAND, "--update-to", "stable@2026.12.12"], env=env,
+    result = subprocess.run([*d.BASE_COMMAND, "-U"], env=env,
                             capture_output=True, text=True, errors="replace")
     text = outputs[name] = result.stdout + result.stderr
     print(name, "expired" if "certificate has expired" in text else "connected", "|", text.strip().splitlines()[-1])
