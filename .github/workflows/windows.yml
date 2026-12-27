@@ -25,12 +25,12 @@ jobs:
           compression-level: 0
       - name: Get ffmpeg for the test video
         run: choco install ffmpeg -y --no-progress | Select-Object -Last 3
-      - name: Add the expired ISRG Root X2 that many PCs still have
+      - name: Update check with only the expired ISRG Root X2, as on many PCs
         run: |
-          Get-ChildItem Cert:\LocalMachine\Root, Cert:\LocalMachine\CA, Cert:\CurrentUser\CA |
-            Where-Object Subject -like "CN=ISRG Root X2,*" | ForEach-Object { "$($_.PSParentPath) $($_.NotAfter)"; Remove-Item $_.PSPath }
-          certutil -user -addstore CA tests/expired-isrg-root-x2.pem
           choco install yt-dlp -y --no-progress | Select-Object -Last 1
-          python tests/check_update.py
+          Get-ChildItem Cert:\LocalMachine\Root, Cert:\LocalMachine\AuthRoot, Cert:\LocalMachine\CA, Cert:\CurrentUser\CA |
+            Where-Object Subject -like "CN=ISRG Root X2,*" | ForEach-Object { "remove $($_.PSParentPath) $($_.NotAfter)"; Remove-Item $_.PSPath }
+          certutil -user -addstore CA tests/expired-isrg-root-x2.pem
+          python tests/check_update.py --expect-expired
       - name: Test the EXE with no tools on PATH
         run: python tests/test_exe.py dist/VideoDownloader.exe (Get-Command ffmpeg).Source
