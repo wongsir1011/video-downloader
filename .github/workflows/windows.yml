@@ -27,6 +27,8 @@ jobs:
         run: choco install ffmpeg -y --no-progress | Select-Object -Last 3
       - name: Add the expired ISRG Root X2 that many PCs still have
         run: |
+          Get-ChildItem Cert:\LocalMachine\Root, Cert:\LocalMachine\CA, Cert:\CurrentUser\CA |
+            Where-Object Subject -like "CN=ISRG Root X2,*" | ForEach-Object { "$($_.PSParentPath) $($_.NotAfter)"; Remove-Item $_.PSPath }
           certutil -user -addstore CA tests/expired-isrg-root-x2.pem
           choco install yt-dlp -y --no-progress | Select-Object -Last 1
           python tests/check_update.py
