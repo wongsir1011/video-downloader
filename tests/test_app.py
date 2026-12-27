@@ -27,6 +27,14 @@ assert d.detect_site("https://m.youtube.com/watch?v=a") == "YouTube"
 assert d.detect_site("https://notyoutube.com/x") == "其他"
 assert d.detect_site("ftp://a") is None
 assert d.parse_version("2026.12.12") > d.parse_version("2026.2.4") > d.parse_version("")
+if d.IS_WINDOWS:
+    # 給 yt-dlp 的憑證清單要有有效的 ISRG Root X2，並且沒有過期憑證
+    ca = d.ssl.SSLContext(d.ssl.PROTOCOL_TLS_CLIENT)
+    ca.load_verify_locations(d.child_env()["SSL_CERT_FILE"])
+    certs = ca.get_ca_certs()
+    assert all(d.ssl.cert_time_to_seconds(c["notAfter"]) > time.time() for c in certs)
+    assert any("ISRG Root X2" in str(c["subject"]) for c in certs)
+    assert d.run_update({**d.child_env(), "HTTPS_PROXY": "http://127.0.0.1:9"})[0] is False
 assert d.firefox_state() in ("ready", "unused", "missing")
 assert d.extract_urls("看 https://youtu.be/a。 https://youtu.be/a") == ["https://youtu.be/a"]
 

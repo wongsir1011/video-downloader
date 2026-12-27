@@ -11,6 +11,10 @@ import threading
 import time
 from pathlib import Path
 
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "app"))
+import downloader
+
 sys.stdout.reconfigure(encoding="utf-8")
 exe, ffmpeg = (str(Path(p).resolve()) for p in sys.argv[1:3])
 tmp = Path(tempfile.mkdtemp())
@@ -47,10 +51,11 @@ run("second")
 # 換成舊版 yt-dlp：開啟時應該提示，更新後可以繼續用，也不會被內置版本蓋回舊版
 tool = home / "bin/yt-dlp.exe"
 subprocess.run([str(tool), "--ignore-config", "--compat-options", "no-certifi",
-                "--update-to", "stable@2026.11.23"], env=env, check=True, timeout=120)
+                "--update-to", "stable@2026.11.23"],
+               env={**env, "SSL_CERT_FILE": downloader.child_env()["SSL_CERT_FILE"]}, check=True, timeout=120)
 result = run("outdated")
 assert result["installed"] == "2026.11.23" and "有新版本" in result["notice"], result
-subprocess.run([str(tool), "--ignore-config", "--compat-options", "no-certifi", "-U"], env=env, check=True, timeout=120)
+assert result["update"][0], result["update"]  # 程式自己的更新功能
 result = run("updated")
 assert result["installed"] >= bundled and not result["notice"], result
 print("EXE OK")

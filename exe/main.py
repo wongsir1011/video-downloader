@@ -55,6 +55,8 @@ def self_test(url, folder, report):
         result["verbose"] = [line for line in verbose.stderr.splitlines()
                              if "exe versions" in line or "JS runtimes" in line]
         result["installed"] = downloader.installed_version()
+        if result["notice"]:
+            result["update"] = downloader.run_update(app.child_env)
         app.on_close()
     except Exception as exc:
         result["error"] = repr(exc)

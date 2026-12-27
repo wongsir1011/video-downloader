@@ -58,6 +58,25 @@ QUALITIES = {
 # 使用 Windows 憑證庫：Norton 等防毒軟件會重新簽發 HTTPS 憑證，yt-dlp 自帶的清單不認得
 BASE_COMMAND = ["yt-dlp", "--ignore-config", "--compat-options", "no-certifi"]
 
+# Let's Encrypt 的根憑證（2040 年到期）。不少 Windows 只存有它在 2025 年過期的舊版，
+# OpenSSL 會優先選用而驗證失敗，所以要補上有效的一張。來源：https://letsencrypt.org/certificates/
+ISRG_ROOT_X2 = """\
+-----BEGIN CERTIFICATE-----
+MIICGzCCAaGgAwIBAgIQQdKd0XLq7qeAwSxs6S+HUjAKBggqhkjOPQQDAzBPMQsw
+CQYDVQQGEwJVUzEpMCcGA1UEChMgSW50ZXJuZXQgU2VjdXJpdHkgUmVzZWFyY2gg
+R3JvdXAxFTATBgNVBAMTDElTUkcgUm9vdCBYMjAeFw0yMDA5MDQwMDAwMDBaFw00
+MDA5MTcxNjAwMDBaME8xCzAJBgNVBAYTAlVTMSkwJwYDVQQKEyBJbnRlcm5ldCBT
+ZWN1cml0eSBSZXNlYXJjaCBHcm91cDEVMBMGA1UEAxMMSVNSRyBSb290IFgyMHYw
+EAYHKoZIzj0CAQYFK4EEACIDYgAEzZvVn4CDCuwJSvMWSj5cz3es3mcFDR0HttwW
++1qLFNvicWDEukWVEYmO6gbf9yoWHKS5xcUy4APgHoIYOIvXRdgKam7mAHf7AlF9
+ItgKbppbd9/w+kHsOdx1ymgHDB/qo0IwQDAOBgNVHQ8BAf8EBAMCAQYwDwYDVR0T
+AQH/BAUwAwEB/zAdBgNVHQ4EFgQUfEKWrt5LSDv6kviejM9ti6lyN5UwCgYIKoZI
+zj0EAwMDaAAwZQIwe3lORlCEwkSHRhtFcP9Ymd70/aTSVaYgLXTWNLxBo1BfASdW
+tL4ndQavEi51mI38AjEAi/V3bNTIZargCyzuFJ0nN6T5U6VR5CmD1/iQMVtCnwr1
+/q4AaOeMSQ+2b1tbFfLn
+-----END CERTIFICATE-----
+"""
+
 LOGIN_NONE, LOGIN_FIREFOX, LOGIN_FILE = "不使用", "Firefox 的登入狀態", "cookies.txt 檔案"
 
 ERROR_HINTS = [
@@ -83,12 +102,18 @@ def installed_version():
     return result.stdout.strip()
 
 
+def ssl_context():
+    context = ssl.create_default_context()
+    context.load_verify_locations(cadata=ISRG_ROOT_X2)
+    return context
+
+
 def latest_version():
     """查詢最新版本；Mac 版由 Homebrew 更新，所以查 Homebrew 的版本。"""
     url = ("https://formulae.brew.sh/api/formula/yt-dlp.json" if IS_MAC else
            "https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest")
     request = urllib.request.Request(url, headers={"User-Agent": "video-downloader"})
-    with urllib.request.urlopen(request, timeout=15) as response:
+    with urllib.request.urlopen(request, timeout=15, context=ssl_context()) as response:
         data = json.load(response)
     return data["versions"]["stable"] if IS_MAC else data["tag_name"]
 
@@ -142,18 +167,22 @@ def prepare_tools():
 
 
 def child_env():
-    """讓 yt-dlp 的 curl 連線（Instagram 會用到）也信任 Windows 憑證庫，驗證仍然開啟。"""
+    """讓 yt-dlp 信任 Windows 憑證庫中有效的憑證，再加上 ISRG_ROOT_X2；驗證仍然開啟。
+    CURL_CA_BUNDLE 供它的 curl 連線使用（Instagram 會用到），SSL_CERT_FILE 供其他連線使用。"""
     env = os.environ.copy()
-    if not IS_WINDOWS or "CURL_CA_BUNDLE" in env:
+    if not IS_WINDOWS:
         return env
     try:
-        certs = ssl.create_default_context().get_ca_certs(binary_form=True)
+        context = ssl_context()
+        certs = [der for der, info in zip(context.get_ca_certs(binary_form=True), context.get_ca_certs())
+                 if ssl.cert_time_to_seconds(info["notAfter"]) > time.time()]
         if certs:
             # 每個程序各用一個檔案，避免同時寫入
             path = Path(tempfile.gettempdir()) / f"video-downloader-ca-{os.getpid()}.pem"
             if not path.exists():
                 path.write_text("".join(map(ssl.DER_cert_to_PEM_cert, certs)), "ascii")
-            env["CURL_CA_BUNDLE"] = str(path)
+            env.setdefault("CURL_CA_BUNDLE", str(path))
+            env.setdefault("SSL_CERT_FILE", str(path))
     except (OSError, ssl.SSLError):
         pass
     return env
@@ -228,6 +257,22 @@ def parse_progress(line):
     if eta is not None:
         bits.append(f"剩 {int(eta) // 60}:{int(eta) % 60:02d}")
     return percent, "  ".join(bits)
+
+
+def run_update(env=None):
+    """更新 yt-dlp，傳回 (是否成功, 說明)。"""
+    # Mac 版由 Homebrew 安裝，yt-dlp 不能自行更新
+    command = ["brew", "upgrade", "yt-dlp"] if IS_MAC else [*BASE_COMMAND, "-U"]
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, errors="replace",
+                                env=env, creationflags=NO_WINDOW)
+    except OSError as exc:
+        return False, str(exc)
+    text = (result.stdout + result.stderr).strip()[-800:] or "完成"
+    if result.returncode == 0:
+        return True, text
+    hint = next((h for p, h in ERROR_HINTS if "憑證" in h and re.search(p, text, re.I)), "請稍後再試")
+    return False, f"更新失敗：{hint}。\n\n{text}"
 
 
 def explain_error(raw):
@@ -559,7 +604,8 @@ class App(tk.Tk):
             elif kind == "updated":
                 self.update_button.config(state="normal")
                 threading.Thread(target=self.check_update, daemon=True).start()
-                messagebox.showinfo("更新 yt-dlp", value)
+                ok, text = value
+                (messagebox.showinfo if ok else messagebox.showerror)("更新 yt-dlp", text)
             elif kind == "title":
                 self.tree.set(job.row, "title", value)
             elif kind == "status":
@@ -635,18 +681,8 @@ class App(tk.Tk):
             return
         self.update_button.config(state="disabled")
 
-        # Mac 版由 Homebrew 安裝，yt-dlp 不能自行更新
-        command = ["brew", "upgrade", "yt-dlp"] if IS_MAC else [*BASE_COMMAND, "-U"]
-
-        def work():
-            try:
-                result = subprocess.run(command, capture_output=True,
-                                        text=True, errors="replace", creationflags=NO_WINDOW)
-                text = (result.stdout + result.stderr).strip()[-800:] or "完成"
-            except OSError as exc:
-                text = str(exc)
-            self.emit("updated", None, text)
-        threading.Thread(target=work, daemon=True).start()
+        threading.Thread(target=lambda: self.emit("updated", None, run_update(self.child_env)),
+                         daemon=True).start()
 
     def on_close(self):
         running = [j for j in self.jobs.values() if j.state == "running"]
